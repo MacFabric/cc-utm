@@ -291,3 +291,74 @@ async def test_press_keys_bad_combo(env):
     r = await call(server, "press_keys", vm="macOS 27", keys="hyper+x")
     assert r.is_error and "hyper" in text(r)
     assert "scan_codes" not in utm.names()
+
+
+# --- final review fixes ------------------------------------------------------
+
+async def test_awake_released_once_guest_shuts_itself_down(env):
+    utm, _, awake, server = env
+    async with Client(server) as c:
+        await c.call_tool("start_vm", {"vm": "macOS 27"})
+        r = await c.call_tool("stop_vm", {"vm": "macOS 27"})   # request: guest shows dialog, times out
+        assert r.is_error and awake.held
+        utm.vms[ALLOWED][2] = "stopped"                         # user/Claude clicked Shut Down in the guest
+        await c.call_tool("vm_status", {"vm": "macOS 27"})
+    assert not awake.held
+
+
+async def test_awake_kept_while_another_started_vm_runs(env):
+    utm, allow, awake, server = env
+    utm.vms["CCCC-3"] = ["third", "apple", "stopped"]
+    allow.save([(ALLOWED, "macOS 27"), ("CCCC-3", "third")])
+    async with Client(server) as c:
+        await c.call_tool("start_vm", {"vm": "macOS 27"})
+        await c.call_tool("start_vm", {"vm": "third"})
+        utm.vms[ALLOWED][2] = "stopped"
+        await c.call_tool("list_vms", {})
+    assert awake.held
+
+
+async def test_click_after_reboot_recaptures_instead_of_stale_scale(env):
+    utm, *_, server = env
+    utm.vms[ALLOWED][2] = "started"
+    async with Client(server) as c:
+        await c.call_tool("screenshot", {"vm": "macOS 27"})       # 2256x1760
+        await c.call_tool("hard_reboot", {"vm": "macOS 27"})
+        utm.capture_size = (3840, 2400)                            # new boot, new resolution
+        await c.call_tool("click", {"vm": "macOS 27", "x": 784, "y": 490})
+    assert ("click", ALLOWED, 1920, 1200, "left") in utm.calls
+
+
+@pytest.mark.parametrize("tool,args", [("stop_vm", {"method": "force"}), ("start_vm", {})])
+async def test_lifecycle_forgets_click_scale(env, tool, args):
+    utm, *_, server = env
+    utm.vms[ALLOWED][2] = "started"
+    async with Client(server) as c:
+        await c.call_tool("screenshot", {"vm": "macOS 27"})
+        if tool == "start_vm":
+            await c.call_tool("stop_vm", {"vm": "macOS 27", "method": "force"})
+        await c.call_tool(tool, {"vm": "macOS 27", **args})
+        n = utm.names().count("capture")
+        await c.call_tool("click", {"vm": "macOS 27", "x": 1, "y": 1})
+    assert utm.names().count("capture") == n + 1
+
+
+async def test_hard_reboot_of_already_stopped_vm_just_starts(env):
+    utm, *_, server = env
+    r = await call(server, "hard_reboot", vm="macOS 27")
+    assert not r.is_error, text(r)
+    assert "stop" not in utm.names() and ("start", ALLOWED) in utm.calls
+
+
+async def test_stop_already_stopped_vm(env):
+    utm, *_, server = env
+    r = await call(server, "stop_vm", vm="macOS 27", method="force")
+    assert not r.is_error and "already stopped" in text(r)
+    assert "stop" not in utm.names()
+
+
+async def test_stop_first_on_stopped_vm_skips_stop(env):
+    utm, *_, server = env
+    _snaps(utm)
+    r = await call(server, "restore_snapshot", vm="macOS 27", snapshot="clean", stop_first=True)
+    assert not r.is_error and "stop" not in utm.names()

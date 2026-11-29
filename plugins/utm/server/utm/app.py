@@ -92,8 +92,16 @@ def build_server(
     ours: set[str] = set()  # VMs this server started, for the keep-awake assertion
 
     # --- helpers --------------------------------------------------------
+    def note_statuses(vms: list[VMInfo]) -> None:
+        for v in vms:
+            if v.status == "stopped" and v.uuid in ours:
+                ours.discard(v.uuid)
+                frames.pop(v.uuid, None)
+        release_if_idle()
+
     def resolve(ref: str) -> VMInfo:
         vms = utm.list_vms()
+        note_statuses(vms)
         hit = [v for v in vms if v.uuid.upper() == ref.strip().upper()]
         if not hit:
             hit = [v for v in vms if v.name == ref]
@@ -125,14 +133,17 @@ def build_server(
             awake.release()
 
     def force_stop(vm: VMInfo) -> None:
-        utm.stop(vm.uuid, "force")
+        frames.pop(vm.uuid, None)
+        if utm.status(vm.uuid) != "stopped":
+            utm.stop(vm.uuid, "force")
         status = wait_for(vm.uuid, "stopped", FORCE_TIMEOUT)
-        ours.discard(vm.uuid)
-        release_if_idle()
         if status != "stopped":
             raise PolicyError(f"'{vm.name}' is still {status} {FORCE_TIMEOUT} s after a force stop.")
+        ours.discard(vm.uuid)
+        release_if_idle()
 
     def start(vm: VMInfo) -> str:
+        frames.pop(vm.uuid, None)
         utm.start(vm.uuid)
         ours.add(vm.uuid)
         awake.hold()
@@ -177,8 +188,10 @@ def build_server(
     @_errors_as_tool_errors
     def list_vms() -> str:
         """List all UTM VMs with status and whether the user has allowed Claude to control them."""
+        vms = utm.list_vms()
+        note_statuses(vms)
         rows = [f"{v.name}\t{v.uuid}\t{v.backend}\t{v.status}\t{'yes' if allow.is_allowed(v.uuid) else 'no'}"
-                for v in utm.list_vms()]
+                for v in vms]
         return "name\tuuid\tbackend\tstatus\tallowed\n" + "\n".join(rows)
 
     @server.tool()
@@ -198,6 +211,7 @@ def build_server(
             awake.hold()
             return f"'{v.name}' is already started."
         if not wait:
+            frames.pop(v.uuid, None)
             utm.start(v.uuid)
             ours.add(v.uuid)
             awake.hold()
@@ -212,6 +226,11 @@ def build_server(
     def stop_vm(vm: str, method: Literal["request", "force", "kill"] = "request", wait: bool = True) -> str:
         """Stop a VM. request = ask the guest to shut down (a macOS desktop shows its shutdown dialog); force = power off; kill = terminate the VM process."""
         v = vm_for(vm)
+        if utm.status(v.uuid) == "stopped":
+            ours.discard(v.uuid)
+            release_if_idle()
+            return f"'{v.name}' is already stopped."
+        frames.pop(v.uuid, None)
         utm.stop(v.uuid, method)
         if not wait:
             return f"Stop ({method}) requested for '{v.name}'."
@@ -268,6 +287,7 @@ def build_server(
         v = vm_for(vm)
         s = find_snapshot(v, snapshot)
         need_stopped(v, stop_first, "restoring a snapshot")
+        frames.pop(v.uuid, None)
         utm.restore_snapshot(v.uuid, s.id)
         nxt = "resume where the snapshot was taken" if s.includes_running_state else "boot from that disk state"
         return f"Restored '{s.name}' on '{v.name}'. It is stopped; start_vm will {nxt}."

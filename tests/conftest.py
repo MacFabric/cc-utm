@@ -45,6 +45,8 @@ class FakeUTM:
 
     def stop(self, uuid, method):
         self.calls.append(("stop", uuid, method))
+        if self.vms[uuid][2] == "stopped":
+            raise UTMError("The virtual machine is not running.")
         if self.after_stop[method]:
             self.vms[uuid][2] = self.after_stop[method]
 
