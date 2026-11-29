@@ -28,8 +28,13 @@ AUTOMATION_DENIED = (
 )
 
 
+TIMEOUT = 120
+
+
 def default_runner(argv: list[str], stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=120)
+    # Never let a child inherit our stdin: it is the MCP stdio channel.
+    io = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(argv, capture_output=True, text=True, timeout=TIMEOUT, **io)
 
 
 class UTMError(Exception):
@@ -123,8 +128,21 @@ class UTM:
         self._utmctl = utmctl
 
     # --- plumbing -------------------------------------------------------
+    def _exec(self, argv: list[str], stdin: str | None) -> subprocess.CompletedProcess[str]:
+        try:
+            return self._run(argv, stdin)
+        except subprocess.TimeoutExpired:
+            raise UTMError(
+                f"UTM did not respond within {TIMEOUT} s ({os.path.basename(argv[0])}); it may be "
+                "showing a dialog on the host. Check the UTM window, then retry."
+            ) from None
+        except OSError as e:
+            raise UTMError(
+                f"{argv[0]} not found or not runnable ({e.strerror or e}). Is UTM installed in /Applications?"
+            ) from None
+
     def _osa(self, script: str, *args: str) -> str:
-        res = self._run(["osascript", "-", *args], script)
+        res = self._exec(["osascript", "-", *args], script)
         if res.returncode != 0:
             err = (res.stderr or "").strip()
             if "-1743" in err or "Not authorized to send Apple events" in err:
@@ -134,7 +152,7 @@ class UTM:
         return res.stdout
 
     def _ctl(self, *args: str) -> str:
-        res = self._run([self._utmctl, *args], None)
+        res = self._exec([self._utmctl, *args], None)
         if res.returncode != 0:
             raise UTMError((res.stderr or res.stdout or "utmctl failed").strip())
         return res.stdout
@@ -162,18 +180,21 @@ class UTM:
 
     # --- snapshots ------------------------------------------------------
     def list_snapshots(self, uuid: str) -> list[SnapshotInfo]:
-        data = json.loads(self._ctl("snapshot", "list", uuid, "--json") or "[]")
-        return [
-            SnapshotInfo(
-                id=s["id"],
-                name=s["name"],
-                created=s.get("created", ""),
-                size=int(s.get("size", 0)),
-                includes_running_state=bool(s.get("includesRunningState", False)),
-                data_missing=bool(s.get("dataMissing", False)),
-            )
-            for s in data
-        ]
+        out = self._ctl("snapshot", "list", uuid, "--json")
+        try:
+            return [
+                SnapshotInfo(
+                    id=s["id"],
+                    name=s["name"],
+                    created=s.get("created", ""),
+                    size=int(s.get("size", 0)),
+                    includes_running_state=bool(s.get("includesRunningState", False)),
+                    data_missing=bool(s.get("dataMissing", False)),
+                )
+                for s in json.loads(out or "[]")
+            ]
+        except (ValueError, KeyError, TypeError) as e:
+            raise UTMError(f"unexpected utmctl snapshot list output ({e}): {out[:200]!r}") from None
 
     def create_snapshot(self, uuid: str, name: str) -> SnapshotInfo:
         sid = self._osa(_CREATE_SNAPSHOT, uuid, name).strip()
@@ -200,7 +221,7 @@ class UTM:
 
     # --- images ---------------------------------------------------------
     def image_size(self, path: Path) -> tuple[int, int]:
-        res = self._run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path)], None)
+        res = self._exec(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(path)], None)
         w = re.search(r"pixelWidth:\s*(\d+)", res.stdout or "")
         h = re.search(r"pixelHeight:\s*(\d+)", res.stdout or "")
         if res.returncode != 0 or not (w and h):
@@ -208,7 +229,7 @@ class UTM:
         return int(w.group(1)), int(h.group(1))
 
     def resize(self, src: Path, dst: Path, max_edge: int) -> None:
-        res = self._run(["sips", "-Z", str(max_edge), str(src), "--out", str(dst)], None)
+        res = self._exec(["sips", "-Z", str(max_edge), str(src), "--out", str(dst)], None)
         if res.returncode != 0:
             raise UTMError(f"could not resize screenshot: {(res.stderr or '').strip()}")
 
@@ -217,7 +238,9 @@ class Awake:
     """Holds a `caffeinate -i` idle-sleep assertion tied to this process's lifetime."""
 
     def __init__(self, popen: Callable[[list[str]], object] | None = None) -> None:
-        self._popen = popen or (lambda argv: subprocess.Popen(argv))
+        self._popen = popen or (
+            lambda argv: subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        )
         self._proc = None
 
     def hold(self) -> None:

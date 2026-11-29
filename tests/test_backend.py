@@ -195,3 +195,61 @@ def test_every_applescript_compiles_against_utm_dictionary(tmp_path):
     for name, text in scripts.items():
         r = subprocess.run(["osacompile", "-o", str(tmp_path / "c.scpt"), "-e", text], capture_output=True, text=True)
         assert r.returncode == 0, f"{name}: {r.stderr}"
+
+
+def raising(exc):
+    def run(argv, stdin=None):
+        raise exc
+    return run
+
+
+@pytest.mark.parametrize("call", [
+    lambda u: u.status(UUID),
+    lambda u: u.list_snapshots(UUID),
+    lambda u: u.image_size(Path("/tmp/x.png")),
+    lambda u: u.resize(Path("/tmp/x.png"), Path("/tmp/y.png"), 10),
+])
+def test_timeout_becomes_utmerror(call):
+    with pytest.raises(UTMError, match="did not respond"):
+        call(UTM(run=raising(subprocess.TimeoutExpired(["osascript"], 120))))
+
+
+def test_missing_utmctl_becomes_utmerror():
+    with pytest.raises(UTMError, match="not found"):
+        UTM(run=raising(FileNotFoundError(2, "No such file", UTMCTL))).list_snapshots(UUID)
+
+
+def test_bad_utmctl_json_becomes_utmerror(fake):
+    fake.next(stdout='[{"unexpected": 1}]')
+    with pytest.raises(UTMError, match="snapshot list"):
+        UTM(run=fake).list_snapshots(UUID)
+
+
+def test_default_runner_never_inherits_stdin(monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(kw)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    backend.default_runner(["utmctl", "list"], None)
+    assert seen["stdin"] is subprocess.DEVNULL and "input" not in seen
+    seen.clear()
+    backend.default_runner(["osascript", "-"], "script")
+    assert seen["input"] == "script"
+
+
+def test_awake_child_gets_no_stdio(monkeypatch):
+    seen = {}
+
+    class P:
+        def __init__(self, argv, **kw):
+            seen.update(kw)
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(subprocess, "Popen", P)
+    Awake().hold()
+    assert seen.get("stdin") is subprocess.DEVNULL and seen.get("stdout") is subprocess.DEVNULL
