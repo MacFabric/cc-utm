@@ -10,9 +10,11 @@ Built for UTM 5.0.9 with Apple-backend (Virtualization.framework) macOS guests.
 ## Install
 
 ```
-/plugin marketplace add ~/src/MacFabric/cc-utm
+/plugin marketplace add MacFabric/cc-utm
 /plugin install utm@cc-utm
 ```
+
+To work from a local clone instead, use `/plugin marketplace add <path-to-clone>`.
 
 Restart Claude Code, then run **`/utm:vms`** and tick the VMs Claude may control. The
 list starts empty, so nothing is controllable until you do. Re-run `/utm:vms` any time;
@@ -78,9 +80,15 @@ determined, obfuscated command — or another plugin's tool — could evade it.
   snapshots listed here; `list_snapshots` shows them as `by_plugin yes`. Snapshots you
   make in UTM are never on it. Deleting this file makes the plugin's own snapshots
   undeletable by Claude (you can still delete them in UTM).
-- Server: `server/utm_mcp.py` (stdio MCP server, run with `uv run --script`).
-- Guard: `hooks/guard.py`.
+- Server: `plugins/utm/server/utm_mcp.py` (stdio MCP server, run with `uv run --script`).
+- Guard: `plugins/utm/hooks/guard.py`.
+- Design notes: `docs/` (spec, implementation plan, and probe findings about UTM's
+  Apple backend).
 
 ## Development
 
 From the repository root: `uv sync`, then `uv run pytest`.
+
+## License
+
+Apache License 2.0 — see [LICENSE](LICENSE).
