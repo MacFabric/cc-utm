@@ -10,7 +10,7 @@ pytestmark = pytest.mark.anyio
 
 TOOLS = {"list_vms", "vm_status", "start_vm", "stop_vm", "hard_reboot", "list_snapshots",
          "create_snapshot", "restore_snapshot", "screenshot", "click", "type_text",
-         "press_keys"}  # manage_allowlist added in Task 7
+         "press_keys", "manage_allowlist"}
 
 
 @pytest.fixture

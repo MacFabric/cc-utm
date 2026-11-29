@@ -1,14 +1,22 @@
 """The utm MCP server: the only actions Claude gets, and the policy around them."""
 
-from __future__ import annotations
 
 import functools
 import tempfile
 import time
 from pathlib import Path
-from typing import Callable, Literal
+from typing import Annotated, Callable, Literal
 
-from mcp.server.mcpserver import Image, MCPServer
+from mcp.server.mcpserver import (
+    CancelledElicitation,
+    Context,
+    Elicit,
+    ElicitationResult,
+    Image,
+    MCPServer,
+    Resolve,
+)
+from pydantic import BaseModel, Field, create_model
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .allowlist import AllowList
@@ -24,6 +32,32 @@ POLL = 1.0
 INSTRUCTIONS = """Controls UTM virtual machines the user has allowed (/utm:vms).
 Screenshot before clicking; click coordinates are in the latest screenshot's pixels.
 Snapshots on Apple-backend VMs need the VM stopped and hold disk state only."""
+
+
+ELICIT_MESSAGE = (
+    "Choose the UTM VMs Claude may control. Unticked VMs cannot be started, stopped, "
+    "snapshotted, viewed or typed into."
+)
+NO_DIALOG = (
+    "Allow-list unchanged: this session cannot show the selection dialog. "
+    "Run /utm:vms in an interactive Claude Code session."
+)
+# Claude Code cancels dialogs it cannot show (e.g. `claude -p`); a user dismissing it also cancels.
+NO_DIALOG_OR_CANCEL = (
+    "Allow-list unchanged (dialog cancelled). If no dialog appeared, run /utm:vms in an "
+    "interactive Claude Code session."
+)
+
+
+def _field(uuid: str) -> str:
+    """Dialog field name for a VM; keyed by UUID so answers map back even if the VM list shifts."""
+    return "vm_" + uuid.replace("-", "").lower()
+
+
+def _can_show_dialog(ctx: Context) -> bool:
+    caps = ctx.client_capabilities
+    e = caps.elicitation if caps is not None else None
+    return e is not None and (e.form is not None or e.url is None)
 
 
 class PolicyError(ToolError):
@@ -277,5 +311,34 @@ def build_server(
         codes = combos_to_codes(keys)
         utm.scan_codes(v.uuid, codes)
         return f"Pressed {keys if isinstance(keys, str) else ', '.join(keys)}."
+
+    # The dialog is asked through the SDK's resolver mechanism: protocol >= 2026-07-28 has no
+    # mid-call server->client requests, so the question is declared and the SDK delivers the answer.
+    def ask_user(ctx: Context) -> Elicit[BaseModel] | CancelledElicitation:
+        if not _can_show_dialog(ctx):
+            return CancelledElicitation()
+        fields = {
+            _field(v.uuid): (bool, Field(default=allow.is_allowed(v.uuid), title=v.name, description=f"{v.status} · {v.uuid}"))
+            for v in utm.list_vms()
+        }
+        return Elicit(ELICIT_MESSAGE, create_model("AllowedVMs", **fields))
+
+    @server.tool()
+    async def manage_allowlist(
+        ctx: Context,
+        choice: Annotated[ElicitationResult[BaseModel], Resolve(ask_user)],
+    ) -> str:
+        """Show the user a dialog to choose which UTM VMs Claude may control. Only the user's answer changes the allow-list."""
+        if not _can_show_dialog(ctx):
+            return NO_DIALOG
+        if choice.action == "decline":
+            return "Allow-list unchanged."
+        # The SDK wraps any non-marker resolver value as "accept"; only the dialog's own form counts.
+        if choice.action != "accept" or type(choice.data).__name__ != "AllowedVMs":
+            return NO_DIALOG_OR_CANCEL
+        answers = choice.data.model_dump()
+        ticked = [v for v in utm.list_vms() if answers.get(_field(v.uuid)) is True]
+        allow.save([(v.uuid, v.name) for v in ticked])
+        return "Allowed: " + (", ".join(v.name for v in ticked) or "none")
 
     return server
