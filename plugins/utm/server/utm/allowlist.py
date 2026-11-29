@@ -42,13 +42,16 @@ class AllowList:
         return uuid.upper() in {u.upper() for u in self.uuids()}
 
     def save(self, entries: list[tuple[str, str]]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"allowed": [{"uuid": u, "name": n} for u, n in entries]}
-        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".allowlist-", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w") as f:
-                json.dump(payload, f, indent=2)
-            os.replace(tmp, self.path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        write_json_atomic(self.path, {"allowed": [{"uuid": u, "name": n} for u, n in entries]})
+
+
+def write_json_atomic(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise

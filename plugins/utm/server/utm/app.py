@@ -22,6 +22,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from .allowlist import AllowList
 from .backend import UTM, Awake, SnapshotInfo, UTMError, VMInfo
 from .keys import check_ascii, combos_to_codes
+from .provenance import CreatedSnapshots
 from .scaling import Frame, fit, to_capture
 
 START_TIMEOUT = 90
@@ -85,8 +86,11 @@ def build_server(
     awake: Awake,
     sleep: Callable[[float], None] = time.sleep,
     tmpdir: Path | None = None,
+    created: CreatedSnapshots | None = None,
 ) -> MCPServer:
     server = MCPServer("utm", instructions=INSTRUCTIONS)
+    # Snapshots this plugin made; the only ones delete_snapshot may remove. Kept beside the allow-list.
+    created = created or CreatedSnapshots(allow.path.parent / "created-snapshots.json")
     workdir = Path(tmpdir) if tmpdir else Path(tempfile.mkdtemp(prefix="utm-mcp-"))
     frames: dict[str, Frame] = {}
     ours: set[str] = set()  # VMs this server started, for the keep-awake assertion
@@ -266,9 +270,13 @@ def build_server(
         snaps = utm.list_snapshots(v.uuid)
         if not snaps:
             return f"'{v.name}' has no snapshots."
-        rows = [f"{s.name}\t{s.id}\t{s.created}\t{s.size}\t{'running+disk' if s.includes_running_state else 'disk'}"
-                + ("\tDATA MISSING" if s.data_missing else "") for s in snaps]
-        return "name\tid\tcreated\tbytes\tholds\n" + "\n".join(rows)
+        rows = [
+            f"{s.name}\t{s.id}\t{s.created}\t{s.size}\t"
+            f"{'running+disk' if s.includes_running_state else 'disk'}{' (DATA MISSING)' if s.data_missing else ''}\t"
+            f"{'yes' if created.contains(v.uuid, s.id) else 'no'}"
+            for s in snaps
+        ]
+        return "name\tid\tcreated\tbytes\tholds\tby_plugin\n" + "\n".join(rows)
 
     @server.tool()
     @_errors_as_tool_errors
@@ -277,6 +285,7 @@ def build_server(
         v = vm_for(vm)
         need_stopped(v, stop_first, "creating a snapshot")
         s = utm.create_snapshot(v.uuid, name)
+        created.add(v.uuid, s.id, s.name)
         holds = "running state and disks" if s.includes_running_state else "disks only"
         return f"Created snapshot '{s.name}' (id {s.id}) of '{v.name}', holding {holds}."
 
@@ -291,6 +300,22 @@ def build_server(
         utm.restore_snapshot(v.uuid, s.id)
         nxt = "resume where the snapshot was taken" if s.includes_running_state else "boot from that disk state"
         return f"Restored '{s.name}' on '{v.name}'. It is stopped; start_vm will {nxt}."
+
+    @server.tool()
+    @_errors_as_tool_errors
+    def delete_snapshot(vm: str, snapshot: str) -> str:
+        """Delete a snapshot (by name or id) that this plugin created with create_snapshot. Snapshots made any other way are refused. Works whether the VM is running or stopped."""
+        v = vm_for(vm)
+        s = find_snapshot(v, snapshot)
+        if not created.contains(v.uuid, s.id):
+            raise PolicyError(
+                f"Snapshot '{s.name}' ({s.id}) on '{v.name}' was not created by the utm plugin, so it "
+                "cannot be deleted here. Only snapshots made with create_snapshot can be; ask the user "
+                "to delete this one in UTM if needed."
+            )
+        utm.delete_snapshot(v.uuid, s.id)
+        created.remove(v.uuid, s.id)
+        return f"Deleted snapshot '{s.name}' (id {s.id}) of '{v.name}'."
 
     @server.tool()
     @_errors_as_tool_errors

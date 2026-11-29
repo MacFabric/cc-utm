@@ -1,4 +1,5 @@
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -153,8 +154,18 @@ def test_image_size_and_resize_use_sips(fake):
 def test_no_forbidden_verbs_in_module():
     src = Path(backend.__file__).read_text()
     # AppleScript/utmctl verbs that must never appear (Python's `import` is fine)
-    for verb in ["delete", "duplicate", "make new", "update configuration", "export", "clone", "--hide"]:
+    for verb in ["duplicate", "make new", "update configuration", "export", "clone", "--hide"]:
         assert verb not in src, verb
+    # the only deletion is of a single snapshot; never a VM
+    assert re.findall(r"\bdelete\b(?! snapshot)", src) == []
+    assert "delete snapshot" in src
+
+
+def test_delete_snapshot_by_id(fake):
+    UTM(run=fake).delete_snapshot(UUID, "E6C4")
+    argv, script = fake.calls[-1]
+    assert argv[2:] == [UUID, "E6C4"]
+    assert "delete snapshot (first snapshot of vm whose id is (item 2 of argv))" in script
 
 
 class FakeProc:

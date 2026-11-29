@@ -15,6 +15,7 @@ Date: 2026-11-29. UTM 5.0.9, host macOS 27, VM `macOS 27`
 | 7 | restore | Restore while running → same -2700 "must be stopped" error. Restore while stopped, then start → boots from the snapshot's disk state (a marker file created after the snapshot was gone). |
 | 8 | stop methods | `stop V by force` → `stopped` within ~6 s. `stop V by request` returns immediately, but the guest only shows its "Are you sure you want to shut down your computer now?" dialog (like the power button); status stayed `started` for 52 s. |
 | 9 | error texts | Stopped VM + `capture screen`/`input mouse click` → -2700 "The virtual machine is not running." Unknown id → -1728 "Can't get virtual machine id \"…\"." AppleScript list results flatten (`get {id, name} of every virtual machine` interleaves columns) — build delimited text inside the script instead. |
+| 11 | `delete snapshot` (probed 2026-11-29, later) | `delete snapshot (first snapshot of V whose id is "…")` removes only that snapshot, **whether the VM is stopped or running**. A snapshot based on the deleted one survives and becomes standalone (`basedOn` → `""`). Unknown id → -1719 "Can't get snapshot 1 of … Invalid index." |
 | 10 | capture with host display asleep | Not tested (needs the user's go-ahead to sleep the host display). |
 
 Probe snapshots left on `macOS 27`: `probe-stopped`, `probe-stopped 2`

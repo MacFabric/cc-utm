@@ -5,7 +5,8 @@ Every AppleScript is a fixed text fed to `osascript -` on stdin. Caller values
 so nothing a caller supplies is ever parsed as AppleScript.
 
 This module deliberately offers no way to create, copy, reconfigure or remove a
-VM, or to remove a snapshot.
+VM. It can remove a single snapshot by id; the server only lets it remove
+snapshots the plugin itself created.
 """
 
 from __future__ import annotations
@@ -97,6 +98,7 @@ end if"""
 )
 _CREATE_SNAPSHOT = _script("set s to create snapshot vm named (item 2 of argv)\nreturn id of s")
 _RESTORE = _script("restore (first snapshot of vm whose id is (item 2 of argv))")
+_DELETE_SNAPSHOT = _script("delete snapshot (first snapshot of vm whose id is (item 2 of argv))")
 _CAPTURE = _script("capture screen vm to (POSIX file (item 2 of argv))")
 _CLICK = _script(
     """set p to {(item 2 of argv) as integer, (item 3 of argv) as integer}
@@ -205,6 +207,9 @@ class UTM:
 
     def restore_snapshot(self, uuid: str, snapshot_id: str) -> None:
         self._osa(_RESTORE, uuid, snapshot_id)
+
+    def delete_snapshot(self, uuid: str, snapshot_id: str) -> None:
+        self._osa(_DELETE_SNAPSHOT, uuid, snapshot_id)
 
     # --- display and input ----------------------------------------------
     def capture(self, uuid: str, path: Path) -> None:

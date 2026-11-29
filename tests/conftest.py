@@ -67,6 +67,10 @@ class FakeUTM:
         if self.vms[uuid][2] != "stopped":
             raise UTMError("The virtual machine must be stopped for this snapshot operation.")
 
+    def delete_snapshot(self, uuid, snapshot_id):
+        self.calls.append(("delete_snapshot", uuid, snapshot_id))
+        self.snaps[uuid] = [s for s in self.snaps.get(uuid, []) if s.id != snapshot_id]
+
     def capture(self, uuid, path: Path):
         self.calls.append(("capture", uuid))
         Path(path).write_bytes(b"CAPTURE")

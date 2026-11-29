@@ -10,7 +10,7 @@ pytestmark = pytest.mark.anyio
 
 TOOLS = {"list_vms", "vm_status", "start_vm", "stop_vm", "hard_reboot", "list_snapshots",
          "create_snapshot", "restore_snapshot", "screenshot", "click", "type_text",
-         "press_keys", "manage_allowlist"}
+         "press_keys", "manage_allowlist", "delete_snapshot"}
 
 
 @pytest.fixture
@@ -60,6 +60,7 @@ async def test_not_allowed_blocks_before_any_utm_call(env):
 @pytest.mark.parametrize("tool,args", [
     ("vm_status", {}), ("stop_vm", {}), ("hard_reboot", {}), ("list_snapshots", {}),
     ("create_snapshot", {"name": "x"}), ("restore_snapshot", {"snapshot": "x"}), ("screenshot", {}),
+    ("delete_snapshot", {"snapshot": "x"}),
     ("click", {"x": 1, "y": 1}), ("type_text", {"text": "a"}), ("press_keys", {"keys": "a"}),
 ])
 async def test_every_vm_tool_enforces_allowlist(env, tool, args):
@@ -362,3 +363,81 @@ async def test_stop_first_on_stopped_vm_skips_stop(env):
     _snaps(utm)
     r = await call(server, "restore_snapshot", vm="macOS 27", snapshot="clean", stop_first=True)
     assert not r.is_error and "stop" not in utm.names()
+
+
+# --- deleting snapshots the plugin created ----------------------------------
+
+async def test_delete_snapshot_the_plugin_created(env, tmp_path):
+    utm, *_, server = env
+    async with Client(server) as c:
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "mine"})
+        r = await c.call_tool("delete_snapshot", {"vm": "macOS 27", "snapshot": "mine"})
+    assert not r.is_error, text(r)
+    assert ("delete_snapshot", ALLOWED, "ID-0") in utm.calls
+    assert "mine" in text(r)
+    record = (tmp_path / "created-snapshots.json").read_text()
+    assert "ID-0" not in record
+
+
+async def test_delete_refuses_snapshot_not_created_by_plugin(env):
+    utm, *_, server = env
+    _snaps(utm)   # S1 "clean" etc. exist but were made outside the plugin
+    r = await call(server, "delete_snapshot", vm="macOS 27", snapshot="clean")
+    assert r.is_error and "not created by the utm plugin" in text(r)
+    assert "delete_snapshot" not in utm.names()
+
+
+async def test_delete_refuses_by_id_too(env):
+    utm, *_, server = env
+    _snaps(utm)
+    r = await call(server, "delete_snapshot", vm="macOS 27", snapshot="S1")
+    assert r.is_error and "not created by the utm plugin" in text(r)
+    assert "delete_snapshot" not in utm.names()
+
+
+async def test_delete_record_is_per_vm(env):
+    utm, allow, awake, server = env
+    utm.vms["CCCC-3"] = ["third", "apple", "stopped"]
+    allow.save([(ALLOWED, "macOS 27"), ("CCCC-3", "third")])
+    async with Client(server) as c:
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "mine"})   # id ID-0 on macOS 27
+        utm.snaps["CCCC-3"] = [SnapshotInfo("ID-0", "theirs", "t", 1, False, False)]
+        r = await c.call_tool("delete_snapshot", {"vm": "third", "snapshot": "ID-0"})
+    assert r.is_error and "not created by the utm plugin" in text(r)
+    assert "delete_snapshot" not in utm.names()
+
+
+async def test_delete_ambiguous_name_refused(env):
+    utm, *_, server = env
+    async with Client(server) as c:
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "dup"})
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "dup"})
+        r = await c.call_tool("delete_snapshot", {"vm": "macOS 27", "snapshot": "dup"})
+    assert r.is_error and "ID-0" in text(r) and "ID-1" in text(r)
+    assert "delete_snapshot" not in utm.names()
+
+
+async def test_delete_works_while_running(env):
+    utm, *_, server = env
+    async with Client(server) as c:
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "mine"})
+        utm.vms[ALLOWED][2] = "started"
+        r = await c.call_tool("delete_snapshot", {"vm": "macOS 27", "snapshot": "mine"})
+    assert not r.is_error and "stop" not in utm.names()
+
+
+async def test_create_records_actual_id(env, tmp_path):
+    utm, *_, server = env
+    await call(server, "create_snapshot", vm="macOS 27", name="base")
+    assert '"ID-0"' in (tmp_path / "created-snapshots.json").read_text()
+
+
+async def test_list_snapshots_marks_plugin_created(env):
+    utm, *_, server = env
+    _snaps(utm)
+    async with Client(server) as c:
+        await c.call_tool("create_snapshot", {"vm": "macOS 27", "name": "mine"})
+        out = text(await c.call_tool("list_snapshots", {"vm": "macOS 27"}))
+    mine = next(l for l in out.splitlines() if l.startswith("mine"))
+    clean = next(l for l in out.splitlines() if l.startswith("clean"))
+    assert mine.endswith("yes") and clean.endswith("no")

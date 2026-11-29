@@ -29,6 +29,18 @@ Claude can, on VMs the user has allowed:
 Mouse and keyboard input must reach the guest through its virtual input
 devices, indistinguishable to the guest from a real user.
 
+## Amendment 2026-11-29: deleting the plugin's own snapshots
+
+Requested after the first version shipped: Claude may delete snapshots, **but only
+snapshots the plugin itself created**. Design: `create_snapshot` records `(vm uuid,
+snapshot id, name)` in `created-snapshots.json` in the plugin data dir (beside the
+allow-list, protected by the guard). A new `delete_snapshot(vm, snapshot)` tool resolves
+the snapshot by exact id or name (ambiguous names refused), refuses unless the record
+holds that VM+id, deletes it, and drops it from the record. Missing/corrupt record =
+nothing deletable. `list_snapshots` gains a `by_plugin` column. Deletion works on a
+running or stopped VM (probe #11), so there is no `stop_first`. This supersedes the
+"no snapshot deletion" non-goal and call below.
+
 ## Non-goals
 
 - Pointer movement without a click, drag, and scroll. UTM only offers

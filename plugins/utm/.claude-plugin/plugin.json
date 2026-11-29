@@ -1,7 +1,7 @@
 {
   "name": "utm",
-  "version": "0.1.0",
-  "description": "Start, stop, hard-reboot, snapshot/restore, screenshot, click and type in user-allowed UTM VMs. Cannot create, reconfigure or delete VMs.",
+  "version": "0.2.0",
+  "description": "Start, stop, hard-reboot, snapshot/restore, screenshot, click and type in user-allowed UTM VMs. Deletes only snapshots it created. Cannot create, reconfigure or delete VMs.",
   "author": {
     "name": "jherskovic"
   }

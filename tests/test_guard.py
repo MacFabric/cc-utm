@@ -145,3 +145,10 @@ def test_hooks_json_wires_guard():
     entry = hooks["hooks"]["PreToolUse"][0]
     assert entry["matcher"] == "Bash|Write|Edit|MultiEdit|NotebookEdit"
     assert entry["hooks"][0]["command"] == 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/guard.py"'
+
+
+def test_created_snapshots_record_is_protected():
+    ev = {"tool_name": "Write", "tool_input": {"file_path": f"{DATA}/created-snapshots.json", "content": "{}"}}
+    assert decide(ev, PROTECTED) == REASON
+    assert decide(bash(f"echo '{{}}' > {DATA}/created-snapshots.json"), PROTECTED) == REASON
+    assert decide(bash("python3 -c 'x' > ~/.claude/plugins/data/utm-cc-utm/created-snapshots.json"), PROTECTED) == REASON

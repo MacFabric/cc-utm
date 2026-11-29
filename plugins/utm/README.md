@@ -3,7 +3,7 @@
 Lets Claude Code drive [UTM](https://mac.getutm.app) virtual machines for unattended
 interactive testing: start, stop, hard-reboot, snapshot and restore, screenshot, click
 and type — **only on VMs you allow**. It cannot create, clone, reconfigure or delete VMs,
-or delete snapshots.
+and it can delete only snapshots it created itself.
 
 Built for UTM 5.0.9 with Apple-backend (Virtualization.framework) macOS guests.
 
@@ -36,6 +36,7 @@ are resolved by `uv` on first run) and `python3` for the guard hook.
 | `stop_vm` | `request` (guest shutdown dialog), `force` (power off), `kill` |
 | `hard_reboot` | Force off, then start |
 | `list_snapshots` / `create_snapshot` / `restore_snapshot` | Snapshots; VM must be stopped, or pass `stop_first=true` |
+| `delete_snapshot` | Delete a snapshot **this plugin created** (any state); others are refused |
 | `screenshot` | Guest display, scaled to ≤ 1568 px; click coordinates refer to it |
 | `click` | Left/right/middle click at a point in the latest screenshot |
 | `type_text` | ASCII text as keystrokes |
@@ -64,7 +65,7 @@ screenshot → act → screenshot loop and the snapshot habits below.
 
 A `PreToolUse` hook blocks shell commands that run `utmctl` or script UTM (AppleScript,
 JXA, System Events, `utm://` URLs, UTM's preferences), and any shell command or file
-write touching the allow-list or `.utm` bundles, so Claude cannot get around the tools
+write touching the allow-list, the created-snapshots record or `.utm` bundles, so Claude cannot get around the tools
 or the allow-list by accident or casually. It works by matching command text: a
 determined, obfuscated command — or another plugin's tool — could evade it.
 
@@ -72,6 +73,11 @@ determined, obfuscated command — or another plugin's tool — could evade it.
 
 - Allow-list: `~/.claude/plugins/data/<plugin id>/allowlist.json`
   (`{"allowed": [{"uuid": …, "name": …}]}`; UUID is what counts).
+- Snapshots the plugin created: `created-snapshots.json` in the same folder
+  (`{"snapshots": [{"vm": …, "id": …, "name": …}]}`). `delete_snapshot` only removes
+  snapshots listed here; `list_snapshots` shows them as `by_plugin yes`. Snapshots you
+  make in UTM are never on it. Deleting this file makes the plugin's own snapshots
+  undeletable by Claude (you can still delete them in UTM).
 - Server: `server/utm_mcp.py` (stdio MCP server, run with `uv run --script`).
 - Guard: `hooks/guard.py`.
 

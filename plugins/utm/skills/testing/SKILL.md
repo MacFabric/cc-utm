@@ -44,7 +44,10 @@ AppleScript, utmctl): those are blocked on purpose.
   point when recovering).
 - Take a snapshot before risky driver or extension operations. After a hang or kernel
   panic: `restore_snapshot(..., stop_first=true)`, then `start_vm`.
-- There is no snapshot deletion tool; tell the user if snapshots pile up.
+- `delete_snapshot` removes snapshots **you created with `create_snapshot`** (shown as
+  `by_plugin yes` in `list_snapshots`), whether the VM is running or not. Clean up the
+  ones you no longer need at the end of a test run. Snapshots made any other way are
+  refused: never ask to work around that; mention them to the user instead.
 
 ## Reporting
 
