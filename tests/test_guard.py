@@ -39,11 +39,27 @@ DENY = [
     "rm -rf $HOME/.claude/plugins/data/utm-cc-utm",
     "cp -r ~/Library/Containers/com.utmapp.UTM/Data/Documents/x.utm /tmp/",
     "mv /tmp/macOS.utm /tmp/y",
+    # final review, Important #1: ordinary AppleScript idioms
+    "osascript -e 'tell app \"UTM\" to delete virtual machine named \"x\"'",
+    "osascript -e \"tell application \\\"UTM\\\" to start virtual machine named \\\"x\\\"\"",
+    "osascript -e 'tell application \"/Applications/UTM.app\" to quit'",
+    "osascript -e 'open location \"utm://start?name=x\"'",
+    "osascript <<EOF\ntell app \"UTM\"\nstart virtual machine 1\nend tell\nEOF",
+    "`which utmctl` list",
+    "echo hi > ~/.claude/plugins/data/utm-cc-utm/allowlist.json",
 ]
 
 ALLOW = [
     "git commit -m 'document utmctl usage'",
     "grep -rn utmctl docs/",
+    # final review, Important #2: mentions inside quotes / heredocs are not invocations
+    'git commit -m "fix; utmctl list is blocked"',
+    "git commit -m \"$(cat <<'EOF'\nfeat: guard\n\nutmctl list is now denied; see `utmctl` docs\nEOF\n)\"",
+    'rg "(utmctl|osascript)" docs/',
+    'grep -rE "foo|utmctl list" docs/',
+    'echo "see (utmctl list)"',
+    "grep -rn com.utmapp.UTM docs/",
+    "git commit -m 'paths like ~/Library/Containers/com.utmapp.UTM are blocked'",
     "echo UTM",
     "uv run pytest tests",
     "osascript -e 'tell application \"Finder\" to activate'",

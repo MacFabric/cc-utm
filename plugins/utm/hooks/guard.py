@@ -30,18 +30,45 @@ _WRAPPERS = {"sudo", "env", "exec", "time", "nohup", "xargs", "command", "nice",
              "which", "type", "whereis", "builtin"}
 # Programs that can script UTM given the right text.
 _SCRIPTERS = re.compile(r"^(osascript|osacompile|swift|python[\d.]*|node|ruby|perl|jxa|sh|bash|zsh)$")
+# Searched in the whole command (heredoc bodies included) when a scripter runs.
 _UTM_MARKERS = re.compile(
-    r"""application\s*\(?\s*["']utm["']|application\s+id\s+["']com\.utmapp\.utm["']|process\s+["']utm["']""",
+    r"""\bapp(?:lication)?\s*\(?\s*\\?["'][^"'\n]*\butm(?:\.app)?\\?["']"""  # tell app "UTM", Application('UTM'), "/Applications/UTM.app"
+    r"""|com\.utmapp\.utm|\butm\.app\b|utm://"""
+    r"""|process\s+\\?["']utm\\?["']""",
     re.I,
 )
-_SEGMENT_SPLIT = re.compile(r"&&|\|\||[;|\n()`]|\$\(")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?\n[ \t]*\2[ \t]*(?=\n|$)", re.S)
+_SEPARATOR = set(";&|()\n")
+_REDIRECT = set("<>")
+# Commands whose arguments are text, not files they act on (redirect targets are still checked).
+_TEXT_ONLY = {"git", "echo", "printf", "grep", "egrep", "fgrep", "rg", "ag", "ack"}
 
 
-def _tokens(segment: str) -> list[str]:
+def _strip_heredocs(command: str) -> str:
+    """Drop heredoc bodies (keep the `<<EOF` operator line) so their text is never parsed as commands."""
+    return _HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], command)
+
+
+def _segments(command: str) -> list[list[str]]:
+    """Quote-aware split into simple commands; quoted text stays a single token."""
+    text = _strip_heredocs(command)
     try:
-        return shlex.split(segment, comments=False, posix=True)
-    except ValueError:
-        return segment.split()
+        lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:  # unbalanced quotes: fall back to a blunt split
+        tokens = re.split(r"\s+", text)
+    segs: list[list[str]] = [[]]
+    for t in tokens:
+        if t and set(t) <= _SEPARATOR:
+            segs.append([])
+        elif t.startswith("`") and len(t) > 1:  # unquoted backtick command substitution
+            segs.append([t.strip("`")])
+        elif t:
+            segs[-1].append(t.strip("`") if t.endswith("`") else t)
+    return [s for s in segs if s]
 
 
 def _command_words(tokens: list[str]) -> list[str]:
@@ -73,24 +100,32 @@ def _touches_protected(token: str, protected: list[str]) -> bool:
     return bool(re.search(r"\.utm(/|$)", t))
 
 
+def _path_like(token: str) -> bool:
+    return "/" in token or token.startswith(("~", "$HOME", "${HOME}"))
+
+
 def _check_bash(command: str, protected: list[str]) -> bool:
-    segments = [s for s in _SEGMENT_SPLIT.split(command) if s.strip()]
     scripting = False
-    for seg in segments:
-        toks = _tokens(seg)
-        if not toks:
-            continue
-        words = _command_words(toks)
+    for toks in _segments(command):
+        words = _command_words([t for t in toks if not set(t) <= _REDIRECT])
         if "utmctl" in words:
             return True
         if any(_SCRIPTERS.match(w) for w in words):
             scripting = True
-        if words and words[0] == "open" and any(t.lower().startswith("utm://") or "com.utmapp.utm" in t.lower() for t in toks):
+        lowered = [t.lower() for t in toks]
+        if words and words[0] == "open" and any(t.startswith("utm://") or "com.utmapp.utm" in t for t in lowered):
             return True
-        if words and words[0] in ("defaults", "plutil") and "com.utmapp.utm" in seg.lower():
+        if words and words[0] in ("defaults", "plutil") and any("com.utmapp.utm" in t for t in lowered):
             return True
-        if any(_touches_protected(t, protected) for t in toks):
-            return True
+        text_only = bool(words) and words[0] in _TEXT_ONLY
+        after_redirect = False
+        for t in toks:
+            if set(t) <= _REDIRECT:
+                after_redirect = True
+                continue
+            if (after_redirect or not text_only) and _path_like(t) and _touches_protected(t, protected):
+                return True
+            after_redirect = False
     return scripting and bool(_UTM_MARKERS.search(command))
 
 
