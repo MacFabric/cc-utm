@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "utm": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--script", "${CLAUDE_PLUGIN_ROOT}/server/utm_mcp.py"],
+      "env": {"UTM_ALLOWLIST": "${CLAUDE_PLUGIN_DATA}/allowlist.json"}
+    }
+  }
+}

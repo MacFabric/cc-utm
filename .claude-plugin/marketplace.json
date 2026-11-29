@@ -1,0 +1,14 @@
+{
+  "name": "cc-utm",
+  "owner": {
+    "name": "jherskovic"
+  },
+  "description": "Claude Code plugin for driving UTM virtual machines in interactive tests",
+  "plugins": [
+    {
+      "name": "utm",
+      "source": "./plugins/utm",
+      "description": "Drive allowed UTM VMs for unattended interactive testing"
+    }
+  ]
+}
